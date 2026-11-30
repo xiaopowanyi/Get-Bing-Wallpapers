@@ -2,19 +2,41 @@ name: Python CI
 
 on:
   workflow_dispatch:
+    inputs:
+      idx:
+        description: '壁纸日期偏移：0 为今天，1 为昨天，最多可补抓 7 天前'
+        required: true
+        default: '0'
+        type: choice
+        options:
+          - '0'
+          - '1'
+          - '2'
+          - '3'
+          - '4'
+          - '5'
+          - '6'
+          - '7'
   schedule:
     - cron: '30 2 * * *'
 
+concurrency:
+  group: wallpaper-sync-${{ github.repository }}
+  queue: max
+
 jobs:
   build:
-
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      WALLPAPER_IDX: ${{ inputs.idx || '0' }}
 
     steps:
     - name: Checkout Code Repository
       uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
 
     - name: Set up Python 3.13
       uses: actions/setup-python@v7
@@ -28,15 +50,26 @@ jobs:
         TARGET_REPO: ${{ secrets.WALLPAPER_REPO }}
         TARGET_TOKEN: ${{ secrets.TARGET_REPO_TOKEN }}
       run: |
+        set -euo pipefail
+        if [ -z "$TARGET_REPO" ] || [ -z "$TARGET_TOKEN" ]; then
+          echo "WALLPAPER_REPO 和 TARGET_REPO_TOKEN 必须配置。" >&2
+          exit 1
+        fi
         mkdir output_data
         cd output_data
         git init
         git remote add origin https://x-access-token:${TARGET_TOKEN}@github.com/${TARGET_REPO}.git
-        # Enable sparse-checkout and blobless clone
         git config core.sparseCheckout true
         echo "README.md" > .git/info/sparse-checkout
         git fetch --filter=blob:none origin main
-        git checkout main
+        git checkout -B main FETCH_HEAD
+
+    - name: Sync Target Branch Before Processing
+      run: |
+        set -euo pipefail
+        cd output_data
+        git fetch origin main
+        git rebase FETCH_HEAD
 
     - name: Install Dependencies
       run: |
@@ -52,40 +85,41 @@ jobs:
         BARK_URL: ${{ secrets.BARK_URL }}
         BARK_KEY: ${{ secrets.BARK_KEY }}
       run: |
-         python getbingpic.py
+        set -euo pipefail
+        echo "获取 Bing 壁纸，日期偏移 idx=${WALLPAPER_IDX}（0 为今天）"
+        python getbingpic.py --idx "$WALLPAPER_IDX"
 
     - name: Commit and Push Images
       run: |
-         cd output_data
-         git config --local user.email "github-actions[bot]@users.noreply.github.com"
-         git config --local user.name "github-actions[bot]"
-         # Add new files
-         git add --sparse Basics/ || true
-         git add --sparse "Add Exif/" || true
-         git add README.md || true
-         
-         # Only commit if there are changes
-         if ! git diff --staged --quiet; then
-             git commit -m "Auto add new Bing wallpapers [skip ci]"
-             git pull --rebase origin main || true
-             git push origin main || (sleep 5 && git pull --rebase origin main && git push origin main)
-         else
-             echo "No new images to commit."
-         fi
+        set -euo pipefail
+        cd output_data
+        git config --local user.email "github-actions[bot]@users.noreply.github.com"
+        git config --local user.name "github-actions[bot]"
 
-    - name: Check and Keep Repository Active
-      run: |
-        # 检查代码仓库距离最后一次提交的天数，若超过 45 天无活动则自动创建空提交保活
-        LAST_COMMIT=$(git log -1 --format=%ct)
-        NOW=$(date +%s)
-        DAYS_DIFF=$(( (NOW - LAST_COMMIT) / 86400 ))
-        echo "代码仓库距离上次提交已过去 $DAYS_DIFF 天"
-        if [ $DAYS_DIFF -ge 45 ]; then
-          echo "代码仓库超过 45 天无新提交，自动生成保活提交以重置 60 天倒计时..."
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git commit --allow-empty -m "chore: keep repository active [skip ci]"
-          git push origin main
-        else
-          echo "代码仓库处于活跃期，无需保活提交。"
+        # 推送遇到并发更新时 rebase 后重试。
+        git add --sparse --all
+
+        if git diff --cached --quiet; then
+          echo "没有新的壁纸或 README 变更。"
+          exit 0
         fi
+
+        WALLPAPER_DATE=$(git diff --cached --name-only | awk -F/ '$1 == "Basics" && $NF ~ /^[0-9]{8}_.*[.]jpg$/ { print substr($NF, 1, 8); exit }')
+        git commit -m "Add Bing wallpaper ${WALLPAPER_DATE:-archive} [skip ci]"
+        for attempt in 1 2 3; do
+          if git push origin HEAD:main; then
+            exit 0
+          fi
+          if [ "$attempt" -eq 3 ]; then
+            echo "推送连续失败 3 次，Workflow 将标记失败。" >&2
+            exit 1
+          fi
+          echo "推送失败，拉取目标分支并 rebase 后重试（${attempt}/3）..."
+          sleep 5
+          git fetch origin main
+          git rebase FETCH_HEAD
+        done
+
+    - name: Update This Project README
+      if: ${{ !cancelled() }}
+      run: bash .github/scripts/update-readme-activity.sh

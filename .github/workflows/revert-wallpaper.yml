@@ -1,0 +1,71 @@
+name: Remove Latest Wallpaper Commit
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: '目标仓库最新壁纸提交的完整 SHA（40 位）'
+        required: true
+        type: string
+
+concurrency:
+  group: wallpaper-sync-${{ github.repository }}
+  queue: max
+
+jobs:
+  revert:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Project
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Remove Latest Wallpaper Commit From Main History
+        env:
+          TARGET_REPO: ${{ secrets.WALLPAPER_REPO }}
+          TARGET_TOKEN: ${{ secrets.TARGET_REPO_TOKEN }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TARGET_REPO" ] || [ -z "$TARGET_TOKEN" ]; then
+            echo "WALLPAPER_REPO 和 TARGET_REPO_TOKEN 必须配置。" >&2
+            exit 1
+          fi
+          COMMIT_SHA="${COMMIT_SHA,,}"
+          if [[ ! "$COMMIT_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "请输入完整的 40 位 commit SHA。" >&2
+            exit 1
+          fi
+
+          mkdir target_metadata
+          cd target_metadata
+          git init
+          git remote add origin "https://x-access-token:${TARGET_TOKEN}@github.com/${TARGET_REPO}.git"
+          # 只取最近两层提交和 Git tree 元数据，不拉取图片 blob。
+          git fetch --depth=2 --filter=blob:none origin main
+          target_head=$(git rev-parse FETCH_HEAD)
+          if [ "$target_head" != "$COMMIT_SHA" ]; then
+            echo "指定提交不是目标仓库 main 的最新提交；为避免撤回错内容，已停止。" >&2
+            exit 1
+          fi
+
+          subject=$(git show -s --format=%s "$target_head")
+          case "$subject" in
+            "Add Bing wallpaper "*" [skip ci]"|"Auto add new Bing wallpapers [skip ci]") ;;
+            *)
+              echo "最新提交不是本 Workflow 生成的壁纸提交，已停止：$subject" >&2
+              exit 1
+              ;;
+          esac
+
+          parent_commit=$(git rev-parse "${target_head}^")
+          # 将 main 移回父提交；lease 确保检查后无人更新 main。
+          git push --force-with-lease="refs/heads/main:${target_head}" origin "${parent_commit}:refs/heads/main"
+
+      - name: Update This Project README
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/update-readme-activity.sh

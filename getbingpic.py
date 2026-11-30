@@ -155,9 +155,9 @@ class GitHubManager:
                 print(f"成功拉取远端图片列表，共计 {len(self._remote_files)} 张。")
             else:
                 status_code = res.status_code if res else 'Unknown'
-                print(f"拉取远端图片列表失败，状态码: {status_code}")
+                raise RuntimeError(f"拉取远端图片列表失败，状态码: {status_code}")
         except Exception as e:
-            print(f"请求 GitHub API 出现异常: {e}")
+            raise RuntimeError(f"请求 GitHub API 出现异常 ({self.repo})") from e
 
         return self._remote_files
 
@@ -200,7 +200,7 @@ class StorageManager:
                 raise ValueError("下载内容为空")
         except Exception as e:
             print(f"下载失败: {e}")
-            return None
+            raise RuntimeError(f"壁纸下载失败：{filename}") from e
 
         with open(file_path, 'wb') as f:
             f.write(content)
@@ -438,7 +438,7 @@ def parse_args():
                         help="壁纸输出根目录（默认: 环境变量 OUTPUT_DIR 或当前目录）")
     parser.add_argument("--market", type=str, default="zh-CN",
                         help="Bing 壁纸地区代码（默认: zh-CN，例如 en-US, ja-JP）")
-    parser.add_argument("--idx", type=int, default=0,
+    parser.add_argument("--idx", type=int, choices=range(8), default=0,
                         help="壁纸日期偏移量（0 为今日，1 为昨日，最多 7 天）")
     parser.add_argument("--dry-run", action="store_true",
                         help="模拟运行，仅抓取信息并检查是否存在，不执行下载、EXIF 写入或通知")
@@ -455,8 +455,7 @@ def main():
 
     result = BingAPI.fetch_wallpaper(market=args.market, idx=args.idx)
     if not result or not result[0] or not result[1]:
-        print("未获取到有效的壁纸信息，退出。")
-        return
+        raise RuntimeError("未获取到有效的壁纸信息，Workflow 应标记为失败。")
 
     today, pic_url, title, comment, copy_right = result
     print(f"获取成功：[{today}] {title}")
