@@ -7,6 +7,11 @@ if [[ ! -f README.md || ! -d .git ]]; then
 fi
 
 source_branch="${GITHUB_REF_NAME:-main}"
+git config user.name "github-actions[bot]"
+git config user.email "github-actions[bot]@users.noreply.github.com"
+git fetch origin "$source_branch"
+git rebase FETCH_HEAD
+
 run_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC') (run #${GITHUB_RUN_NUMBER:-local})"
 
 python3 - "$run_at" <<'PY'
@@ -26,10 +31,6 @@ updated = content[:begin] + sys.argv[1] + content[finish:]
 path.write_text(updated, encoding="utf-8")
 PY
 
-git config user.name "github-actions[bot]"
-git config user.email "github-actions[bot]@users.noreply.github.com"
-git fetch origin "$source_branch"
-git rebase FETCH_HEAD
 git add README.md
 
 if git diff --cached --quiet; then
