@@ -51,7 +51,7 @@ python getbingpic.py --output-dir ./my_wall  # 指定保存目录
 
 工作流每天 UTC 时间 02:30（北京时间 10:30）自动执行，也支持手动触发。
 
-最近一次 Workflow 执行时间：<!-- workflow-run-time -->2026-12-03 13:06:26 UTC (run #198)<!-- /workflow-run-time -->
+最近一次 Workflow 执行时间：<!-- workflow-run-time -->2026-12-04 03:01:30 UTC (run #199)<!-- /workflow-run-time -->
 
 如需补抓最近 7 天内漏掉的壁纸：进入仓库 **Actions** → **Python CI** → **Run workflow**，在“壁纸日期偏移”中选择日期（`0` 为今天，`1` 为昨天，依此类推，最大为 `7`）。再次运行会先查重，不会重复提交已有图片。Bing 的历史接口只提供最近 8 天，因此更早的日期无法通过该接口补抓。补抓会作为新提交追加到目标仓库分支末尾；仓库目录和 README 橱窗仍按壁纸日期排序。
 
